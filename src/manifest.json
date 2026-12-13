@@ -16,6 +16,19 @@
         {
             "all_frames": true,
             "js": [
+                "main_world.js"
+            ],
+            "match_origin_as_fallback": true,
+            "matches": [
+                "http://*/*",
+                "https://*/*"
+            ],
+            "run_at": "document_start",
+            "world": "MAIN"
+        },
+        {
+            "all_frames": true,
+            "js": [
                 "constants.js",
                 "content.js"
             ],
@@ -47,6 +60,7 @@
         "128": "icons/default_128.png"
     },
     "manifest_version": 3,
+    "minimum_chrome_version": "111",
     "name": "AutoplayStopper (MV3)",
     "options_page": "options/options.html",
     "permissions": [

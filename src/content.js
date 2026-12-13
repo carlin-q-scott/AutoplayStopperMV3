@@ -6,7 +6,6 @@ class AutoplayStopper {
     constructor() {
         this.debugEnabled = false;
         this.blockingEnabled = true; // Default to true until loaded
-        this.userInteracted = false;
         this.settings = {
             extensionEnabled: true,
             globalBehavior: "block",
@@ -39,9 +38,7 @@ class AutoplayStopper {
 
         // 3. Listeners
         this.setupStorageListeners();
-        this.setupInteractionListeners();
         this.setupDomListeners();
-        this.patchPlay();
 
         // 4. Initial Sweep
         if (this.blockingEnabled) {
@@ -55,6 +52,7 @@ class AutoplayStopper {
         if (!this.settings.extensionEnabled) {
             this.blockingEnabled = false;
             this.dlog("Extension disabled via master switch");
+            this.broadcastState();
             return;
         }
 
@@ -78,6 +76,16 @@ class AutoplayStopper {
         // If status is "block", blocking is TRUE.
         this.blockingEnabled = (status === "block");
         this.dlog(`Blocking state updated: ${this.blockingEnabled ? "ENABLED" : "DISABLED"} (Site status: ${status})`);
+        this.broadcastState();
+    }
+
+    // Tell main_world.js (which patches play() in the page's world) whether to block.
+    // Play gating and user-intent detection live there, because the page's own
+    // HTMLMediaElement.prototype.play cannot be patched from this isolated world.
+    broadcastState() {
+        document.dispatchEvent(new CustomEvent("autoplaystopper:state", {
+            detail: this.blockingEnabled ? "block" : "allow"
+        }));
     }
 
     setupStorageListeners() {
@@ -96,38 +104,10 @@ class AutoplayStopper {
         });
     }
 
-    setupInteractionListeners() {
-        const markInteracted = () => {
-            this.userInteracted = true;
-            this.dlog("User interaction → media allowed");
-        };
-
-        ["pointerdown", "mousedown", "touchstart", "keydown", "click"].forEach(evt => {
-            window.addEventListener(evt, markInteracted, {
-                capture: true,
-                once: true,
-                passive: true
-            });
-        });
-    }
-
     setupDomListeners() {
         // Mutation Observer with Throttling
         const mo = new MutationObserver((muts) => {
-            if (!this.blockingEnabled || this.userInteracted) return;
-
-            // Simple throttling: wait 50ms before processing
-            // If new mutations come in, reset timer? No, let's just batch.
-            // Actually, for autoplay, we want to be fast. 
-            // But checking every single mutation is expensive.
-            // Let's process immediately but limit how deep we go or use requestAnimationFrame?
-            // For now, let's just process addedNodes directly as before but maybe add a small check.
-
-            // Optimization: Only process if we see media tags in the addedNodes list?
-            // That's hard because they might be deep in a subtree.
-
-            // Let's stick to the previous logic but be cleaner.
-            // If performance is a concern, we can debounce.
+            if (!this.blockingEnabled) return;
 
             for (const m of muts) {
                 for (const node of m.addedNodes) {
@@ -146,18 +126,6 @@ class AutoplayStopper {
         });
 
         mo.observe(document.documentElement || document, { childList: true, subtree: true });
-
-        // Event Hooks
-        ["canplay", "loadeddata", "play"].forEach(evt => {
-            document.addEventListener(evt, (e) => {
-                if (!this.blockingEnabled || this.userInteracted) return;
-                const el = e.target;
-                if (el instanceof HTMLMediaElement && !el.paused) {
-                    try { el.pause(); } catch { }
-                    this.dlog(`Blocked on ${evt}:`, el);
-                }
-            }, true); // Capture phase
-        });
     }
 
     scrubMedia(el) {
@@ -169,11 +137,6 @@ class AutoplayStopper {
             AUTOPLAY_ATTRIBUTES.forEach(a => {
                 try { el.removeAttribute(a); } catch { }
             });
-        }
-
-        if (!el.paused && !this.userInteracted) {
-            try { el.pause(); } catch { }
-            this.dlog("Paused media:", el);
         }
     }
 
@@ -216,27 +179,6 @@ class AutoplayStopper {
                 this.scrubTree(el.shadowRoot);
             }
         });
-    }
-
-    patchPlay() {
-        const self = this;
-        const realPlay = HTMLMediaElement.prototype.play;
-        if (!realPlay || realPlay.__autoplayPatched) return;
-
-        function wrappedPlay(...args) {
-            if (!self.blockingEnabled) return realPlay.apply(this, args);
-
-            if (!self.userInteracted) {
-                try { this.pause(); } catch { }
-                self.dlog("play() call blocked", this);
-                return Promise.reject(new DOMException("Autoplay blocked by extension", "NotAllowedError"));
-            }
-            return realPlay.apply(this, args);
-        }
-
-        wrappedPlay.__autoplayPatched = true;
-        HTMLMediaElement.prototype.play = wrappedPlay;
-        this.dlog("Patched HTMLMediaElement.play()");
     }
 }
 
