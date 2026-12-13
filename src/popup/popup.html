@@ -22,7 +22,12 @@
             <p id="currentDomain">...</p>
         </div>
 
-        <div class="controls-container">
+        <div class="site-access" id="siteAccess" hidden>
+            <p>AutoplayStopper only runs on Instagram unless you enable it for other sites.</p>
+            <button id="enableSite" class="btn btn-primary btn-wide">Enable on this site</button>
+        </div>
+
+        <div class="controls-container" id="siteControls">
             <div class="segmented-control">
                 <input type="radio" name="site-permission" id="perm-default" value="default">
                 <label for="perm-default">Default</label>

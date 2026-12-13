@@ -13,8 +13,15 @@ const elements = {
     importFile: document.getElementById("importFile"),
     newDomainStatus: document.getElementById("newDomainStatus"),
     resetBtn: document.getElementById("resetBtn"),
-    searchInput: document.getElementById("searchInput")
+    searchInput: document.getElementById("searchInput"),
+    accessStatus: document.getElementById("accessStatus"),
+    grantAllBtn: document.getElementById("grantAllBtn"),
+    revokeAllBtn: document.getElementById("revokeAllBtn")
 };
+
+// Host access the manifest grants; everything else is optional and granted at runtime.
+const REQUIRED_ORIGINS = chrome.runtime.getManifest().host_permissions || [];
+const ALL_SITES = ["http://*/*", "https://*/*"];
 
 // State
 let siteSettings = {}; // Map<domain, "allow"|"block">
@@ -119,6 +126,46 @@ async function addDomain() {
 }
 
 // -------------------------
+// Site Access
+// -------------------------
+
+async function renderSiteAccess() {
+    const { origins = [] } = await chrome.permissions.getAll();
+    const extra = origins.filter(o => !REQUIRED_ORIGINS.includes(o));
+    const allSites = await chrome.permissions.contains({ origins: ALL_SITES });
+
+    if (allSites) {
+        elements.accessStatus.textContent = "AutoplayStopper runs on all sites.";
+    } else if (extra.length) {
+        const names = extra.map(o => o.replace(/^\w+:\/\//, "").replace(/\/\*$/, ""));
+        elements.accessStatus.textContent = `AutoplayStopper runs on Instagram and: ${names.join(", ")}.`;
+    } else {
+        elements.accessStatus.textContent =
+            "AutoplayStopper only runs on Instagram. Enable it on other sites from the toolbar popup, or on all sites here.";
+    }
+    elements.grantAllBtn.hidden = allSites;
+    elements.revokeAllBtn.hidden = !extra.length;
+}
+
+async function grantAllSites() {
+    try {
+        const granted = await chrome.permissions.request({ origins: ALL_SITES });
+        showMessage(granted ? "Enabled on all sites" : "Permission not granted", !granted);
+    } catch {
+        showMessage("Permission request failed");
+    }
+    renderSiteAccess();
+}
+
+async function revokeExtraSites() {
+    const { origins = [] } = await chrome.permissions.getAll();
+    const extra = origins.filter(o => !REQUIRED_ORIGINS.includes(o));
+    if (extra.length) await chrome.permissions.remove({ origins: extra });
+    showMessage("Now running on Instagram only", false);
+    renderSiteAccess();
+}
+
+// -------------------------
 // Import/Export
 // -------------------------
 
@@ -199,8 +246,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     elements.globalBehavior.value = data.globalBehavior;
 
     renderList();
+    renderSiteAccess();
 
     // Listeners
+    elements.grantAllBtn.addEventListener("click", grantAllSites);
+    elements.revokeAllBtn.addEventListener("click", revokeExtraSites);
+    chrome.permissions.onAdded.addListener(renderSiteAccess);
+    chrome.permissions.onRemoved.addListener(renderSiteAccess);
     elements.globalBehavior.addEventListener("change", (e) => {
         chrome.storage.sync.set({ globalBehavior: e.target.value });
         showMessage("Global default updated", false);

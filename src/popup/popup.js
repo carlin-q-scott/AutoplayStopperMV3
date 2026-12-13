@@ -9,11 +9,16 @@ const elements = {
     permissionRadios: document.getElementsByName("site-permission"),
     currentDomain: document.getElementById("currentDomain"),
     openOptions: document.getElementById("openOptions"),
-    toggleExtension: document.getElementById("toggleExtension")
+    toggleExtension: document.getElementById("toggleExtension"),
+    siteAccess: document.getElementById("siteAccess"),
+    siteControls: document.getElementById("siteControls"),
+    enableSite: document.getElementById("enableSite")
 };
 
 // State
 let currentHostname = "";
+let currentOrigin = "";
+let hasAccess = true;
 
 // Initialize
 document.addEventListener("DOMContentLoaded", async () => {
@@ -22,8 +27,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     const activeTab = tabs[0];
 
     if (activeTab && activeTab.url && activeTab.url.startsWith("http")) {
-        currentHostname = new URL(activeTab.url).hostname;
+        const url = new URL(activeTab.url);
+        currentHostname = url.hostname;
+        currentOrigin = url.origin;
         elements.currentDomain.textContent = currentHostname;
+        hasAccess = await chrome.permissions.contains({ origins: [currentOrigin + "/*"] });
+        showSiteAccess();
     } else {
         elements.currentDomain.textContent = "System Page";
         disableSiteControls();
@@ -35,6 +44,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     // 3. Listeners
     setupListeners();
 });
+
+// Sites other than Instagram need an optional host permission before the extension runs there.
+function showSiteAccess() {
+    elements.siteAccess.hidden = hasAccess;
+    elements.siteControls.hidden = !hasAccess;
+}
 
 function enableSiteControls() {
     elements.permAllow.disabled = false;
@@ -114,6 +129,18 @@ function setupListeners() {
 
             await chrome.storage.sync.set({ siteSettings: newSettings });
         });
+    });
+
+    // Grant access to this site. The background script registers the content
+    // scripts and reloads the tab once Chrome reports the new permission.
+    elements.enableSite.addEventListener("click", async () => {
+        if (!currentOrigin) return;
+        try {
+            hasAccess = await chrome.permissions.request({ origins: [currentOrigin + "/*"] });
+        } catch (err) {
+            console.error("Permission request failed:", err);
+        }
+        showSiteAccess();
     });
 
     // Options

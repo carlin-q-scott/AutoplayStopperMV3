@@ -20,8 +20,7 @@
             ],
             "match_origin_as_fallback": true,
             "matches": [
-                "http://*/*",
-                "https://*/*"
+                "https://*.instagram.com/*"
             ],
             "run_at": "document_start",
             "world": "MAIN"
@@ -33,8 +32,7 @@
                 "content.js"
             ],
             "matches": [
-                "http://*/*",
-                "https://*/*"
+                "https://*.instagram.com/*"
             ],
             "run_at": "document_start"
         }
@@ -50,8 +48,7 @@
     },
     "description": "Blocks unwanted media autoplay on websites, with per-site permission control.",
     "host_permissions": [
-        "http://*/*",
-        "https://*/*"
+        "https://*.instagram.com/*"
     ],
     "icons": {
         "16": "icons/default_16.png",
@@ -62,10 +59,15 @@
     "manifest_version": 3,
     "minimum_chrome_version": "111",
     "name": "AutoplayStopper (MV3)",
+    "optional_host_permissions": [
+        "http://*/*",
+        "https://*/*"
+    ],
     "options_page": "options/options.html",
     "permissions": [
         "declarativeNetRequest",
         "declarativeNetRequestWithHostAccess",
+        "scripting",
         "storage",
         "tabs"
     ],

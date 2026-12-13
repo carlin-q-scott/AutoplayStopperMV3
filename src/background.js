@@ -23,6 +23,11 @@ const ICON_PATHS = {
     }
 };
 
+// Sites the manifest covers. Every other site is an optional host permission
+// the user grants from the popup or options page.
+const STATIC_MATCHES = ["https://*.instagram.com/*"];
+const DYNAMIC_SCRIPT_IDS = ["autoplaystopper-main-world", "autoplaystopper-isolated"];
+
 // Default Settings
 const DEFAULTS = {
     extensionEnabled: true,      // Master switch
@@ -76,6 +81,73 @@ chrome.runtime.onInstalled.addListener(async () => {
     }
 });
 
+// -------------------------
+// Site access (optional host permissions)
+// -------------------------
+
+// Register the content scripts for every granted origin beyond the manifest's own.
+// Calls are chained so overlapping events can't register the same script id twice.
+let syncChain = Promise.resolve();
+function syncContentScripts() {
+    syncChain = syncChain.then(doSyncContentScripts, doSyncContentScripts);
+    return syncChain;
+}
+
+async function doSyncContentScripts() {
+    const { origins = [] } = await chrome.permissions.getAll();
+    const matches = origins.filter(o => !STATIC_MATCHES.includes(o));
+
+    const registered = await chrome.scripting.getRegisteredContentScripts({ ids: DYNAMIC_SCRIPT_IDS });
+    if (registered.length) {
+        await chrome.scripting.unregisterContentScripts({ ids: registered.map(s => s.id) });
+    }
+    if (!matches.length) return;
+
+    const common = {
+        matches,
+        excludeMatches: STATIC_MATCHES, // already injected by the manifest
+        allFrames: true,
+        runAt: "document_start"
+    };
+    await chrome.scripting.registerContentScripts([
+        { ...common, id: DYNAMIC_SCRIPT_IDS[0], js: ["main_world.js"], world: "MAIN" },
+        { ...common, id: DYNAMIC_SCRIPT_IDS[1], js: ["constants.js", "content.js"] }
+    ]);
+}
+
+async function hasSiteAccess(url) {
+    try {
+        return await chrome.permissions.contains({ origins: [new URL(url).origin + "/*"] });
+    } catch {
+        return false;
+    }
+}
+
+async function refreshActiveTabIcon() {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tabs[0] && tabs[0].url) updateIcon(tabs[0].id, tabs[0].url);
+}
+
+chrome.runtime.onInstalled.addListener(() => syncContentScripts());
+chrome.runtime.onStartup.addListener(() => syncContentScripts());
+
+// Fires for grants from the popup/options page and from Chrome's own site-access menu.
+chrome.permissions.onAdded.addListener(async ({ origins = [] }) => {
+    await syncContentScripts();
+    // The content scripts only run on new page loads, so reload the tab the user is looking at.
+    const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    const tab = tabs[0];
+    if (origins.length && tab && tab.url && tab.url.startsWith("http") && await hasSiteAccess(tab.url)) {
+        chrome.tabs.reload(tab.id);
+    }
+    refreshActiveTabIcon();
+});
+
+chrome.permissions.onRemoved.addListener(async () => {
+    await syncContentScripts();
+    refreshActiveTabIcon();
+});
+
 // Update icon when a tab is updated
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     if (changeInfo.status === "complete" && tab.url) {
@@ -98,10 +170,7 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
 // Update icon when storage changes
 chrome.storage.onChanged.addListener(async (changes, area) => {
     if (area === "sync") {
-        const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (tabs[0] && tabs[0].url) {
-            updateIcon(tabs[0].id, tabs[0].url);
-        }
+        refreshActiveTabIcon();
     }
 });
 
@@ -112,6 +181,12 @@ async function updateIcon(tabId, url) {
             // Internal pages, etc.
             await chrome.action.setIcon({ tabId, path: ICON_PATHS["disabled"] });
             await chrome.action.setTitle({ tabId, title: "AutoplayStopper" });
+            return;
+        }
+
+        if (!await hasSiteAccess(url)) {
+            await chrome.action.setIcon({ tabId, path: ICON_PATHS["disabled"] });
+            await chrome.action.setTitle({ tabId, title: "AutoplayStopper: Not enabled on this site" });
             return;
         }
 
