@@ -98,6 +98,12 @@ async function doSyncContentScripts() {
     const matches = origins.filter(o => !STATIC_MATCHES.includes(o));
 
     const registered = await chrome.scripting.getRegisteredContentScripts({ ids: DYNAMIC_SCRIPT_IDS });
+
+    // Already up to date: leave it alone, so a page loading right now never sees
+    // a moment with the scripts unregistered (this runs on every worker start).
+    const sameMatches = (s) => JSON.stringify([...s.matches].sort()) === JSON.stringify([...matches].sort());
+    if (matches.length && registered.length === DYNAMIC_SCRIPT_IDS.length && registered.every(sameMatches)) return;
+
     if (registered.length) {
         await chrome.scripting.unregisterContentScripts({ ids: registered.map(s => s.id) });
     }
@@ -128,6 +134,11 @@ async function refreshActiveTabIcon() {
     if (tabs[0] && tabs[0].url) updateIcon(tabs[0].id, tabs[0].url);
 }
 
+// Sync every time the service worker starts, not only on install/startup events, so a
+// missed event can't leave granted sites without the content scripts (for example,
+// after an update keeps the all-sites access granted to older versions).
+// onStartup is kept so the worker also runs at browser launch.
+syncContentScripts();
 chrome.runtime.onInstalled.addListener(() => syncContentScripts());
 chrome.runtime.onStartup.addListener(() => syncContentScripts());
 
