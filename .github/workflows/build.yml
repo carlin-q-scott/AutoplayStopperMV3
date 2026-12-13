@@ -1,0 +1,47 @@
+name: Build extension
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check scripts and manifest
+        run: |
+          for f in $(git ls-files 'src/*.js'); do node --check "$f"; done
+          node -e "JSON.parse(require('fs').readFileSync('src/manifest.json', 'utf8').replace(/^﻿/, ''))"
+
+      # Same date-based version stamp the local pre-push hook applies (YYYY.MM.DD, UTC).
+      # Only the build copy changes; nothing is committed.
+      - name: Stamp version
+        id: version
+        run: |
+          node .githooks/updateVersion.js
+          version=$(node -p "JSON.parse(require('fs').readFileSync('src/manifest.json', 'utf8').replace(/^﻿/, '')).version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Tracked files from src/ at the zip root (manifest.json at top level), plus README.md,
+      # matching the zip the pre-push hook builds.
+      - name: Build zip
+        id: zip
+        run: |
+          mkdir -p dist
+          zip_path="$PWD/dist/AutoplayStopperMV3-${{ steps.version.outputs.version }}.zip"
+          (cd src && git ls-files | zip -X -q "$zip_path" -@)
+          zip -X -q -j "$zip_path" README.md
+          unzip -l "$zip_path"
+          echo "path=$zip_path" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.zip.outputs.path }}
+          archive: false
+          if-no-files-found: error
